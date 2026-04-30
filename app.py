@@ -5,10 +5,10 @@ import requests
 
 from langchain_mistralai import ChatMistralAI
 from langchain.tools import tool
-from tavily import TavilyClient
-from langchain.agents import create_agent
+from langchain_community.tools.tavily_search import TavilySearchResults
+from langchain.agents import initialize_agent, AgentType
 
-# Load env
+# Load environment variables
 load_dotenv()
 
 # ---------------- TOOLS ---------------- #
@@ -31,58 +31,43 @@ def get_weather(city: str) -> str:
     return f"🌤 Weather in {city}: {desc}, {temp}°C"
 
 
-tavily_client = TavilyClient(api_key=os.getenv("TAVILY_API_KEY"))
-
 @tool
 def get_news(city: str) -> str:
     """Get latest news about a city"""
 
-    response = tavily_client.search(
-        query=f"latest news in {city}",
-        search_depth="basic",
-        max_results=3
-    )
+    tool = TavilySearchResults()
+    result = tool.run(f"latest news in {city}")
 
-    results = response.get("results", [])
+    return result
 
-    if not results:
-        return f"No news found for {city}"
 
-    news_list = []
+# ---------------- LLM ---------------- #
 
-    for r in results:
-        title = r.get("title", "No title")
-        url = r.get("url", "")
-        snippet = r.get("content", "")
-
-        news_list.append(
-            f"- {title}\n🔗 {url}\n📝 {snippet[:100]}..."
-        )
-
-    return f"📰 Latest news in {city}:\n\n" + "\n\n".join(news_list)
-
+llm = ChatMistralAI(
+    model="mistral-small-2506",
+    api_key=os.getenv("MISTRAL_API_KEY")
+)
 
 # ---------------- AGENT ---------------- #
 
-llm = ChatMistralAI(model="mistral-small-2506")
-
-agent = create_agent(
-    llm,
+agent = initialize_agent(
     tools=[get_weather, get_news],
-    system_prompt="You are a helpful city assistant"
+    llm=llm,
+    agent=AgentType.ZERO_SHOT_REACT_DESCRIPTION,
+    verbose=True
 )
 
 # ---------------- STREAMLIT UI ---------------- #
 
-st.set_page_config(page_title=" smart Intelligence Agent", layout="centered")
+st.set_page_config(page_title="Intelligence Agent", layout="centered")
 
-st.title("🌍  Intelligence Agent")
+st.title("🌍 Intelligence Agent")
 
-# Store chat history
+# Chat history
 if "messages" not in st.session_state:
     st.session_state.messages = []
 
-# Display previous messages
+# Show chat history
 for msg in st.session_state.messages:
     with st.chat_message(msg["role"]):
         st.markdown(msg["content"])
@@ -96,14 +81,10 @@ if user_input:
     with st.chat_message("user"):
         st.markdown(user_input)
 
-    # Get response
-    response = agent.invoke(
-        {"messages": [{"role": "user", "content": user_input}]}
-    )
+    # Agent response
+    response = agent.run(user_input)
 
-    reply = response["messages"][-1].content
-
-    # Show assistant message
-    st.session_state.messages.append({"role": "assistant", "content": reply})
+    # Show assistant response
+    st.session_state.messages.append({"role": "assistant", "content": response})
     with st.chat_message("assistant"):
-        st.markdown(reply)
+        st.markdown(response)
